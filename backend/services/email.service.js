@@ -2,9 +2,12 @@ const nodemailer = require('nodemailer');
 
 /**
  * Real Email OTP delivery service.
- * Supports SMTP (Gmail / custom SMTP) and Resend via credentials in backend/config.env.
+ * Primary: Resend HTTPS API (recommended on Render Free, which blocks outbound SMTP).
+ * Fallback: SMTP via nodemailer with strict 10-second timeouts (for local dev).
  * Never fakes or silently ignores failed deliveries.
  */
+
+const EMAIL_TIMEOUT_MS = 10000;
 
 let cachedTransporter = null;
 let cachedConfigKey = null;
@@ -29,6 +32,9 @@ function getSmtpTransporter() {
       port,
       secure,
       auth: { user, pass },
+      connectionTimeout: EMAIL_TIMEOUT_MS,
+      greetingTimeout: EMAIL_TIMEOUT_MS,
+      socketTimeout: EMAIL_TIMEOUT_MS,
     });
     cachedConfigKey = configKey;
   }
@@ -37,29 +43,46 @@ function getSmtpTransporter() {
 }
 
 async function sendViaResend({ toEmail, subject, html, text }) {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const from =
+    (process.env.RESEND_FROM || '').trim() ||
+    (process.env.SMTP_FROM || '').trim() ||
+    'onboarding@resend.dev';
 
-  if (!apiKey || !from) {
+  if (!apiKey) {
     throw new Error(
-      'Resend credentials missing. Set RESEND_API_KEY and SMTP_FROM in config.env.'
+      'Resend API key missing. Set RESEND_API_KEY (and optionally RESEND_FROM) in environment variables.'
     );
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from,
-      to: [toEmail],
-      subject,
-      html,
-      text,
-    }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EMAIL_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [toEmail],
+        subject,
+        html,
+        text,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error('Resend API request timed out after 10 seconds.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -69,8 +92,19 @@ async function sendViaResend({ toEmail, subject, html, text }) {
   return { provider: 'resend', messageId: data.id || null };
 }
 
+function resolveEmailProvider() {
+  const hasResendKey = Boolean((process.env.RESEND_API_KEY || '').trim());
+  const explicit = (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+
+  // Always prefer Resend HTTPS API when RESEND_API_KEY is set or EMAIL_PROVIDER=resend
+  if (hasResendKey || explicit === 'resend') {
+    return 'resend';
+  }
+  return explicit || 'smtp';
+}
+
 async function sendEmailOtp({ toEmail, otpCode, orgName, memberName }) {
-  const provider = (process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase();
+  const provider = resolveEmailProvider();
   const subject = `${orgName} — Your One-Time Verification Code: ${otpCode}`;
   const text = [
     `Hello ${memberName},`,
@@ -114,7 +148,7 @@ async function sendEmailOtp({ toEmail, otpCode, orgName, memberName }) {
     });
     result = { provider: 'smtp', messageId: info.messageId || null };
   } else {
-    throw new Error(`Unsupported EMAIL_PROVIDER "${provider}". Use smtp or resend.`);
+    throw new Error(`Unsupported EMAIL_PROVIDER "${provider}". Use resend or smtp.`);
   }
 
   console.log(`[EMAIL] OTP delivered via "${provider}" to ${toEmail}.`);
@@ -130,4 +164,4 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-module.exports = { sendEmailOtp };
+module.exports = { sendEmailOtp, resolveEmailProvider };

@@ -151,20 +151,24 @@ async function createMemberAndSendOtp(req, res, next) {
         message: `Email OTP sent to ${otpInfo.contactValue}. Expires in ${OTP_EXPIRY_MINUTES} minutes.`,
         member: formattedMember,
         otp_sent: true,
+        emailSent: true,
         channel: 'email',
         delivery_status: 'sent',
         expires_at: otpInfo.expiresAt,
       });
     } catch (deliveryErr) {
+      const formattedMember = formatMember(member);
       console.error(
         `[OTP DELIVERY ERROR] Member #${member.id} (email: ${validated.email}):`,
         deliveryErr.message
       );
-      broadcast(req.orgId, 'member_updated', { member: formatMember(member) });
-      return res.status(502).json({
-        error: `Member saved as pending, but Email OTP delivery failed: ${deliveryErr.message}`,
-        member: formatMember(member),
+      broadcast(req.orgId, 'member_updated', { member: formattedMember });
+      return res.status(201).json({
+        message: `Member saved, but Email OTP delivery failed: ${deliveryErr.message}`,
+        warning: `Email delivery failed: ${deliveryErr.message}`,
+        member: formattedMember,
         otp_sent: false,
+        emailSent: false,
         channel: 'email',
         delivery_status: 'failed',
       });
@@ -214,15 +218,17 @@ async function resendOtp(req, res, next) {
       return res.json({
         message: `Email OTP resent to ${otpInfo.contactValue}. Expires in ${OTP_EXPIRY_MINUTES} minutes.`,
         otp_sent: true,
+        emailSent: true,
         channel: 'email',
         delivery_status: 'sent',
         expires_at: otpInfo.expiresAt,
       });
     } catch (deliveryErr) {
       console.error(`[OTP RESEND ERROR] Member #${member.id}:`, deliveryErr.message);
-      return res.status(502).json({
-        error: `Email OTP delivery failed: ${deliveryErr.message}`,
+      return res.status(503).json({
+        error: `Email delivery failed: ${deliveryErr.message}`,
         otp_sent: false,
+        emailSent: false,
         channel: 'email',
         delivery_status: 'failed',
       });
