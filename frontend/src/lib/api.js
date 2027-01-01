@@ -1,7 +1,15 @@
 // Dynamic API base URL:
-// - Empty in local dev so Vite proxy forwards /api -> http://localhost:8000/api
-// - Set VITE_API_BASE_URL in Render environment for production separate-service deployment
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+// - Defaults to "" (same-origin relative paths) for single-service production
+//   deployments and local dev (where Vite proxies /api -> http://localhost:8000/api).
+// - Optionally set VITE_API_URL or VITE_BACKEND_URL when hosting the frontend separately.
+const API_BASE = (
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  import.meta.env.VITE_API_BASE_URL ||
+  ''
+)
+  .trim()
+  .replace(/\/+$/, '');
 const TOKEN_KEY = 'qr_attendance_admin_token';
 
 export function getStoredToken() {

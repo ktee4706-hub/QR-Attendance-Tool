@@ -146,18 +146,18 @@ git push -u origin main
 
 ---
 
-## 4. Render Deployment Checklist (Future Deployment — Do Not Deploy Now)
+## 4. Render Deployment Checklist (Single-Service, Zero CORS)
 
-### Backend Web Service (Render)
+Deploy backend and built React frontend together on one Render Web Service:
 - **Root Directory:** `backend`
-- **Build Command:** `npm install`
+- **Build Command:** `npm install && npm run build:all`
 - **Start Command:** `npm start`
 - **Environment Variables:** Copy all keys from `backend/config.env.example`:
   - `NODE_ENV=production`
   - `PORT` (Render sets this dynamically; `server.js` reads `process.env.PORT`)
-  - `DATABASE_URL` (Render PostgreSQL Internal/External URL)
+  - `DATABASE_URL` (Render PostgreSQL / Supabase URL)
   - `DATABASE_SSL=true`
-  - `FRONTEND_URL=https://YOUR-FRONTEND.onrender.com`
+  - `FRONTEND_URL` (optional when single-service; comma-separated origins allowed if frontend is hosted separately)
   - `JWT_SECRET`
   - `JWT_EXPIRES_IN=7d`
   - `APP_TIMEZONE` (optional, e.g. `Asia/Kolkata`)
@@ -165,11 +165,4 @@ git push -u origin main
   - `EMAIL_PROVIDER` + corresponding SMTP or Resend keys
   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (optional Web Push)
 
-### Frontend Static Site (Render)
-- **Root Directory:** `frontend`
-- **Build Command:** `npm install && npm run build`
-- **Publish Directory:** `dist`
-- **Environment Variable:**
-  - `VITE_API_BASE_URL=https://YOUR-BACKEND.onrender.com`
-- **Rewrite Rule (SPA routing for `/scan/:token`):**
-  - Source: `/*` -> Destination: `/index.html` (Action: Rewrite)
+Express serves static assets from `frontend/dist` and handles SPA fallback for `/`, `/auth`, `/dashboard`, and `/scan/:token` automatically on the same domain.

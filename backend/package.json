@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
-    "db:migrate": "node db/migrate.js"
+    "db:migrate": "node db/migrate.js",
+    "build:all": "npm install --prefix ../frontend --include=dev && npm run build --prefix ../frontend"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

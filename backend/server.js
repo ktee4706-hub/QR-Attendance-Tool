@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const dotenv = require('dotenv');
 
@@ -8,6 +9,7 @@ const app = require('./app');
 const { connectDatabase, initSchema, pool } = require('./db');
 
 const PORT = Number(process.env.PORT) || 8000;
+const FRONTEND_DIST_DIR = path.resolve(__dirname, '../frontend/dist');
 
 async function startServer() {
   try {
@@ -16,6 +18,11 @@ async function startServer() {
 
     const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`[SERVER] Listening on port ${PORT} (${process.env.NODE_ENV || 'development'})`);
+      if (fs.existsSync(path.join(FRONTEND_DIST_DIR, 'index.html'))) {
+        console.log(`[STATIC] Serving built frontend from ${FRONTEND_DIST_DIR}`);
+      } else {
+        console.warn(`[STATIC] Built frontend not found at ${FRONTEND_DIST_DIR}. Run "npm run build:all" to serve the UI from Express.`);
+      }
       if (!process.env.JWT_SECRET) {
         console.warn('[WARN] JWT_SECRET is not set in config.env. Authentication tokens will fail until configured.');
       }
