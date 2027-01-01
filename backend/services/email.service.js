@@ -2,8 +2,8 @@ const nodemailer = require('nodemailer');
 
 /**
  * Real Email OTP delivery service.
- * Primary: Resend HTTPS API (recommended on Render Free, which blocks outbound SMTP).
- * Fallback: SMTP via nodemailer with strict 10-second timeouts (for local dev).
+ * Supports Brevo HTTPS API, Resend HTTPS API (both work on Render Free),
+ * and SMTP via nodemailer with strict 10-second timeouts (for local dev).
  * Never fakes or silently ignores failed deliveries.
  */
 
@@ -92,12 +92,149 @@ async function sendViaResend({ toEmail, subject, html, text }) {
   return { provider: 'resend', messageId: data.id || null };
 }
 
+async function sendViaBrevo({ toEmail, orgName, subject, html }) {
+  const apiKey = (process.env.BREVO_API_KEY || '').trim();
+  const senderEmail = (
+    process.env.BREVO_FROM ||
+    process.env.EMAIL_FROM ||
+    process.env.SMTP_FROM ||
+    ''
+  ).trim();
+  const senderName = (orgName || '').trim() || 'QR Attendance';
+
+  if (!apiKey) {
+    throw new Error(
+      'Brevo API key missing. Set BREVO_API_KEY (and BREVO_FROM) in environment variables.'
+    );
+  }
+  if (!senderEmail) {
+    throw new Error(
+      'Brevo sender email missing. Set BREVO_FROM (or EMAIL_FROM / SMTP_FROM) to a verified Brevo sender address.'
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EMAIL_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        sender: {
+          email: senderEmail,
+          name: senderName,
+        },
+        to: [{ email: toEmail }],
+        subject,
+        htmlContent: html,
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      const msg = 'Brevo API request timed out after 10 seconds.';
+      console.error(`[EMAIL] ${msg}`);
+      throw new Error(msg);
+    }
+    console.error('[EMAIL] Brevo fetch error:', err.message);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = data.message || data.code || JSON.stringify(data) || response.statusText;
+    const msg = `Brevo API error (${response.status}): ${detail}`;
+    console.error(`[EMAIL] ${msg}`);
+    throw new Error(msg);
+  }
+
+  return { provider: 'brevo', messageId: data.messageId || null };
+}
+
+async function sendViaGasWebhook({ toEmail, subject, html }) {
+  const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+  if (!webhookUrl) {
+    throw new Error(
+      'EMAIL_WEBHOOK_URL is missing. Set EMAIL_WEBHOOK_URL to your deployed Google Apps Script Web App URL.'
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EMAIL_TIMEOUT_MS);
+
+  let response;
+  try {
+    response = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        to: toEmail,
+        subject,
+        html,
+      }),
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      const msg = 'Google Apps Script email webhook timed out after 10 seconds.';
+      console.error(`[EMAIL] ${msg}`);
+      throw new Error(msg);
+    }
+    console.error('[EMAIL] Google Apps Script webhook fetch error:', err.message);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const rawBody = await response.text().catch(() => '');
+  let parsed = null;
+  try {
+    parsed = rawBody ? JSON.parse(rawBody) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!response.ok) {
+    const detail = (parsed && (parsed.error || parsed.message)) || rawBody.slice(0, 200) || response.statusText;
+    const msg = `Google Apps Script webhook error (${response.status}): ${detail}`;
+    console.error(`[EMAIL] ${msg}`);
+    throw new Error(msg);
+  }
+
+  if (parsed && (parsed.ok === false || parsed.success === false || parsed.error)) {
+    const detail = parsed.error || parsed.message || 'Webhook reported failure.';
+    const msg = `Google Apps Script webhook error: ${detail}`;
+    console.error(`[EMAIL] ${msg}`);
+    throw new Error(msg);
+  }
+
+  return { provider: 'gas', messageId: (parsed && parsed.messageId) || null };
+}
+
 function resolveEmailProvider() {
+  const hasWebhookUrl = Boolean((process.env.EMAIL_WEBHOOK_URL || '').trim());
+  const hasBrevoKey = Boolean((process.env.BREVO_API_KEY || '').trim());
   const hasResendKey = Boolean((process.env.RESEND_API_KEY || '').trim());
   const explicit = (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
 
-  // Always prefer Resend HTTPS API when RESEND_API_KEY is set or EMAIL_PROVIDER=resend
-  if (hasResendKey || explicit === 'resend') {
+  // Prefer Google Apps Script HTTPS webhook whenever EMAIL_WEBHOOK_URL is set or EMAIL_PROVIDER=gas
+  if (hasWebhookUrl || explicit === 'gas') {
+    return 'gas';
+  }
+  if (explicit === 'brevo' || (hasBrevoKey && !explicit)) {
+    return 'brevo';
+  }
+  if (explicit === 'resend' || hasResendKey) {
     return 'resend';
   }
   return explicit || 'smtp';
@@ -134,7 +271,11 @@ async function sendEmailOtp({ toEmail, otpCode, orgName, memberName }) {
   console.log(`[EMAIL] Sending OTP via "${provider}" to ${toEmail}...`);
 
   let result;
-  if (provider === 'resend') {
+  if (provider === 'gas') {
+    result = await sendViaGasWebhook({ toEmail, subject, html });
+  } else if (provider === 'brevo') {
+    result = await sendViaBrevo({ toEmail, orgName, subject, html });
+  } else if (provider === 'resend') {
     result = await sendViaResend({ toEmail, subject, html, text });
   } else if (provider === 'smtp') {
     const transporter = getSmtpTransporter();
@@ -148,7 +289,7 @@ async function sendEmailOtp({ toEmail, otpCode, orgName, memberName }) {
     });
     result = { provider: 'smtp', messageId: info.messageId || null };
   } else {
-    throw new Error(`Unsupported EMAIL_PROVIDER "${provider}". Use resend or smtp.`);
+    throw new Error(`Unsupported EMAIL_PROVIDER "${provider}". Use gas, brevo, resend, or smtp.`);
   }
 
   console.log(`[EMAIL] OTP delivered via "${provider}" to ${toEmail}.`);

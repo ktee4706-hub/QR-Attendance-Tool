@@ -31,7 +31,7 @@ async function startServer() {
       } else {
         console.log('[INFO] Web Push VAPID configuration detected.');
       }
-      if (!process.env.SMTP_USER && !process.env.RESEND_API_KEY) {
+      if (!process.env.EMAIL_WEBHOOK_URL && !process.env.BREVO_API_KEY && !process.env.RESEND_API_KEY && !process.env.SMTP_USER) {
         console.warn('[INFO] Email OTP credentials are not configured in config.env (Email OTP disabled until set).');
       }
     });
