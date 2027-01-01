@@ -4,20 +4,97 @@ const { isValidTimeHHMM } = require('../utils/validators');
 const { normalizeTimeToHHMMSS, formatTimeHHMM, getServerNowParts } = require('../utils/datetime');
 const { addClient, broadcast } = require('../services/realtime.service');
 
-function resolveScanBaseUrl(req) {
-  const configured = (process.env.FRONTEND_URL || '')
+function parseSafeOrigin(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function isLocalhostOrigin(origin) {
+  try {
+    const { hostname } = new URL(origin);
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '0.0.0.0' ||
+      hostname === '::1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getConfiguredOrigins() {
+  const fromPublic = parseSafeOrigin(process.env.PUBLIC_URL);
+  const fromFrontend = (process.env.FRONTEND_URL || '')
     .split(',')
-    .map((o) => o.trim().replace(/\/+$/, ''))
-    .filter(Boolean)[0];
+    .map((o) => parseSafeOrigin(o))
+    .filter(Boolean);
+  return { fromPublic, fromFrontend };
+}
 
-  if (configured) return configured;
+function resolveScanBaseUrl(req) {
+  const isProd = process.env.NODE_ENV === 'production';
+  const { fromPublic, fromFrontend } = getConfiguredOrigins();
 
-  const origin = req.headers.origin;
-  if (origin) return origin.replace(/\/+$/, '');
-
-  const proto = req.protocol || 'http';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim();
+  const proto = forwardedProto || req.protocol || 'http';
   const host = req.get('host');
-  return `${proto}://${host}`;
+  const requestOrigin = host ? parseSafeOrigin(`${proto}://${host}`) : null;
+
+  const isAllowedCandidate = (candidate) => {
+    if (!candidate) return false;
+    if (isProd && isLocalhostOrigin(candidate)) return false;
+    return true;
+  };
+
+  // 1. Browser-supplied origin query param (validated against host / configured origins / dev localhost)
+  const queryOrigin = parseSafeOrigin(req.query && req.query.origin);
+  if (queryOrigin && isAllowedCandidate(queryOrigin)) {
+    const matchesRequest = requestOrigin && queryOrigin === requestOrigin;
+    const matchesConfigured =
+      queryOrigin === fromPublic || fromFrontend.includes(queryOrigin);
+    if (matchesRequest || matchesConfigured || (!isProd && isLocalhostOrigin(queryOrigin))) {
+      return queryOrigin;
+    }
+  }
+
+  // 2. HTTP Origin header (browser requests)
+  const headerOrigin = parseSafeOrigin(req.get('origin'));
+  if (headerOrigin && isAllowedCandidate(headerOrigin)) {
+    return headerOrigin;
+  }
+
+  // 3. Explicit PUBLIC_URL (ignored if pointing to localhost in production)
+  if (fromPublic && isAllowedCandidate(fromPublic)) {
+    return fromPublic;
+  }
+
+  // 4. First valid non-localhost FRONTEND_URL in production (or configured origin in dev)
+  const validFrontend = fromFrontend.find((o) => isAllowedCandidate(o));
+  if (validFrontend) {
+    // Prefer the live request origin on single-domain deployments when FRONTEND_URL isn't a match
+    if (requestOrigin && isAllowedCandidate(requestOrigin) && !isLocalhostOrigin(requestOrigin)) {
+      return requestOrigin;
+    }
+    return validFrontend;
+  }
+
+  // 5. Fallback to live request origin (x-forwarded-proto + host)
+  if (requestOrigin) {
+    return requestOrigin;
+  }
+
+  return '';
 }
 
 function buildScanUrl(req, staticQrToken) {

@@ -20,10 +20,13 @@ export default function SettingsQrTab({ organization, onOrganizationUpdated }) {
     setCutoffTime(organization?.cutoff_time || '');
   }, [organization]);
 
+  const clientOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const originQuery = clientOrigin ? `?origin=${encodeURIComponent(clientOrigin)}` : '';
+
   useEffect(() => {
     let active = true;
     setLoadingQr(true);
-    apiRequest('/api/organization/qr')
+    apiRequest(`/api/organization/qr${originQuery}`)
       .then((data) => {
         if (active) setQrData(data);
       })
@@ -36,7 +39,7 @@ export default function SettingsQrTab({ organization, onOrganizationUpdated }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [originQuery]);
 
   const handleSaveCutoff = async (e) => {
     e.preventDefault();
@@ -76,11 +79,16 @@ export default function SettingsQrTab({ organization, onOrganizationUpdated }) {
     }
   };
 
+  const displayScanUrl =
+    qrData?.static_qr_token && clientOrigin
+      ? `${clientOrigin}/scan/${qrData.static_qr_token}`
+      : qrData?.scan_url || '';
+
   const handleDownloadQr = async () => {
     setError('');
     setDownloadingQr(true);
     try {
-      await downloadFile('/api/organization/qr/download', 'attendance-static-qr.png');
+      await downloadFile(`/api/organization/qr/download${originQuery}`, 'attendance-static-qr.png');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -89,9 +97,9 @@ export default function SettingsQrTab({ organization, onOrganizationUpdated }) {
   };
 
   const handleCopyUrl = async () => {
-    if (!qrData?.scan_url) return;
+    if (!displayScanUrl) return;
     try {
-      await navigator.clipboard.writeText(qrData.scan_url);
+      await navigator.clipboard.writeText(displayScanUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -204,7 +212,7 @@ export default function SettingsQrTab({ organization, onOrganizationUpdated }) {
               <>
                 <img src={qrData.qr_data_url} alt="Organization Static Attendance QR Code" />
                 <div className="scan-url-box">
-                  <code title={qrData.scan_url}>{qrData.scan_url}</code>
+                  <code title={displayScanUrl}>{displayScanUrl}</code>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyUrl}>
                     <Copy size={14} />
                     {copied ? 'Copied' : 'Copy'}
