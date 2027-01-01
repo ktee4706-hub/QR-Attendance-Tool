@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { AlertCircle, Bell, BellOff, CheckCircle2, Clock, LogOut, QrCode, UserCheck } from 'lucide-react';
+import { AlertCircle, Bell, BellOff, CheckCircle2, Clock, LogOut, QrCode, RefreshCw, UserCheck } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import {
   getActivePushSubscription,
@@ -23,11 +23,13 @@ function loadSavedMember(token) {
 }
 
 function saveMember(token, member) {
+  const key = storageKey(token);
   try {
     if (member) {
-      localStorage.setItem(storageKey(token), JSON.stringify(member));
+      localStorage.setItem(key, JSON.stringify(member));
     } else {
-      localStorage.removeItem(storageKey(token));
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
     }
   } catch {
     // ignore storage failures
@@ -190,17 +192,23 @@ export default function ScanPage() {
   };
 
   const handleSwitchMember = async () => {
-    if (member?.id) {
-      await unsubscribeDeviceFromPush({ staticQrToken, memberId: member.id }).catch(() => {});
-    }
+    const previousMemberId = member?.id;
+    // Clear only this org's saved member session (never touch Admin auth storage)
     saveMember(staticQrToken, null);
     setMember(null);
+    setContactInput('');
     setScanOutcome(null);
     setActionError('');
+    setScanning(false);
+    setIdentifying(false);
     setPushEnabled(false);
     setPushMessage('');
     setPushError('');
     autoScannedRef.current = false;
+
+    if (previousMemberId) {
+      unsubscribeDeviceFromPush({ staticQrToken, memberId: previousMemberId }).catch(() => {});
+    }
   };
 
   if (loadingOrg) {
@@ -381,11 +389,11 @@ export default function ScanPage() {
 
               <button
                 type="button"
-                className="btn btn-sm"
-                style={{ color: 'var(--text-muted)', background: 'transparent' }}
+                className="btn btn-secondary btn-block"
                 onClick={handleSwitchMember}
               >
-                Switch Member
+                <RefreshCw size={15} />
+                Use a different email
               </button>
             </div>
           </>
@@ -436,15 +444,16 @@ export default function ScanPage() {
                   <span>{pushError}</span>
                 </div>
               )}
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-block"
+                onClick={handleSwitchMember}
+              >
+                <RefreshCw size={15} />
+                Use a different email
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ marginTop: 12, color: 'var(--text-muted)', background: 'transparent' }}
-              onClick={handleSwitchMember}
-            >
-              Switch Member
-            </button>
           </>
         )}
       </div>
