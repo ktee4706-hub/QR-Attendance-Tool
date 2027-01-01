@@ -11,6 +11,7 @@ const API_BASE = (
   .trim()
   .replace(/\/+$/, '');
 const TOKEN_KEY = 'qr_attendance_admin_token';
+const SESSION_KEY = 'qr_attendance_admin_session';
 
 export function getStoredToken() {
   try {
@@ -30,6 +31,40 @@ export function setStoredToken(token) {
   } catch {
     // ignore storage errors
   }
+}
+
+export function getStoredSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.admin && parsed.organization) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSession(session) {
+  try {
+    if (session && session.admin && session.organization) {
+      localStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({ admin: session.admin, organization: session.organization })
+      );
+    } else {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearStoredAuth() {
+  setStoredToken('');
+  setStoredSession(null);
 }
 
 export function apiUrl(path) {

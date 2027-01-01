@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QrCode, AlertCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api';
@@ -6,8 +6,7 @@ import { useAuth } from '../context/AuthContext';
 
 export default function AuthPage() {
   const navigate = useNavigate();
-  const { applyAuth } = useAuth();
-  const googleBtnRef = useRef(null);
+  const { applyAuth, isAuthenticated, loading } = useAuth();
 
   const [mode, setMode] = useState('signup');
   const [name, setName] = useState('');
@@ -17,74 +16,16 @@ export default function AuthPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [googleClientId, setGoogleClientId] = useState(null);
 
   useEffect(() => {
-    let active = true;
-    apiRequest('/api/auth/config')
-      .then((data) => {
-        if (active && data.googleClientId) {
-          setGoogleClientId(data.googleClientId);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!googleClientId || !googleBtnRef.current) return;
-
-    const initGoogleButton = () => {
-      if (!window.google || !window.google.accounts || !googleBtnRef.current) return;
-      window.google.accounts.id.initialize({
-        client_id: googleClientId,
-        callback: async (response) => {
-          setError('');
-          setSubmitting(true);
-          try {
-            const data = await apiRequest('/api/auth/google', {
-              method: 'POST',
-              body: {
-                credential: response.credential,
-                organizationName: organizationName.trim() || undefined,
-                phone: phone.trim() || undefined,
-              },
-            });
-            applyAuth(data);
-            navigate('/dashboard', { replace: true });
-          } catch (err) {
-            setError(err.message);
-          } finally {
-            setSubmitting(false);
-          }
-        },
-      });
-      googleBtnRef.current.innerHTML = '';
-      window.google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: 'outline',
-        size: 'large',
-        width: 360,
-        text: 'continue_with',
-      });
-    };
-
-    if (window.google && window.google.accounts) {
-      initGoogleButton();
-      return;
+    if (!loading && isAuthenticated) {
+      navigate('/dashboard', { replace: true });
     }
-
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = initGoogleButton;
-    document.head.appendChild(script);
-  }, [googleClientId, applyAuth, navigate, organizationName, phone]);
+  }, [loading, isAuthenticated, navigate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    e.stopPropagation();
     setError('');
     setSubmitting(true);
 
@@ -162,7 +103,7 @@ export default function AuthPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} autoComplete="off">
           {mode === 'signup' && (
             <>
               <div className="field">
@@ -174,7 +115,7 @@ export default function AuthPage() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  autoComplete="name"
+                  autoComplete="off"
                 />
               </div>
 
@@ -186,6 +127,7 @@ export default function AuthPage() {
                   type="text"
                   value={organizationName}
                   onChange={(e) => setOrganizationName(e.target.value)}
+                  autoComplete="off"
                 />
               </div>
             </>
@@ -200,7 +142,7 @@ export default function AuthPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
+              autoComplete="off"
             />
           </div>
 
@@ -214,7 +156,7 @@ export default function AuthPage() {
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                autoComplete="tel"
+                autoComplete="off"
               />
             </div>
           )}
@@ -229,7 +171,7 @@ export default function AuthPage() {
               minLength={mode === 'signup' ? 6 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              autoComplete="new-password"
             />
           </div>
 
@@ -238,13 +180,6 @@ export default function AuthPage() {
             {mode === 'signup' ? 'Create Organization Workspace' : 'Sign In'}
           </button>
         </form>
-
-        {googleClientId && (
-          <>
-            <div className="divider">or</div>
-            <div style={{ display: 'flex', justifyContent: 'center' }} ref={googleBtnRef} />
-          </>
-        )}
       </div>
     </div>
   );

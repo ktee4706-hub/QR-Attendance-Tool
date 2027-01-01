@@ -17,7 +17,6 @@ CREATE TABLE IF NOT EXISTS admins (
   email VARCHAR(255) NOT NULL UNIQUE,
   phone VARCHAR(30) NULL,
   password_hash TEXT NULL,
-  google_id VARCHAR(255) NULL UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

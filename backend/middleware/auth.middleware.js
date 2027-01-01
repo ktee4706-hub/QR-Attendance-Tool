@@ -38,7 +38,8 @@ function setAuthCookie(res, token) {
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
+    sameSite: 'lax',
+    path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
@@ -48,7 +49,8 @@ function clearAuthCookie(res) {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
+    sameSite: 'lax',
+    path: '/',
   });
 }
 
@@ -70,7 +72,7 @@ async function requireAuth(req, res, next) {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, org_id, name, email, phone, google_id, created_at
+      `SELECT id, org_id, name, email, phone, created_at
        FROM admins
        WHERE id = $1 AND org_id = $2`,
       [decoded.adminId, decoded.orgId]

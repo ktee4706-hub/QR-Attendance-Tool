@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const { OAuth2Client } = require('google-auth-library');
 const { pool } = require('../db');
 const { signAdminToken, setAuthCookie, clearAuthCookie } = require('../middleware/auth.middleware');
 const { normalizeEmail, isValidEmail, normalizePhone, isValidPhone } = require('../utils/validators');
@@ -23,15 +22,8 @@ function formatAdmin(admin) {
     name: admin.name,
     email: admin.email,
     phone: admin.phone,
-    has_google: Boolean(admin.google_id),
     created_at: admin.created_at,
   };
-}
-
-async function getAuthConfig(req, res) {
-  res.json({
-    googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim() || null,
-  });
 }
 
 async function signup(req, res, next) {
@@ -78,7 +70,7 @@ async function signup(req, res, next) {
     const adminResult = await client.query(
       `INSERT INTO admins (org_id, name, email, phone, password_hash)
        VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, org_id, name, email, phone, google_id, created_at`,
+       RETURNING id, org_id, name, email, phone, created_at`,
       [org.id, name, email, phone, passwordHash]
     );
     const admin = adminResult.rows[0];
@@ -117,7 +109,7 @@ async function signin(req, res, next) {
     }
 
     const { rows } = await pool.query(
-      `SELECT a.id, a.org_id, a.name, a.email, a.phone, a.password_hash, a.google_id, a.created_at,
+      `SELECT a.id, a.org_id, a.name, a.email, a.phone, a.password_hash, a.created_at,
               o.name AS org_name, o.static_qr_token, o.cutoff_time, o.created_at AS org_created_at
        FROM admins a
        JOIN organizations o ON o.id = a.org_id
@@ -132,7 +124,7 @@ async function signin(req, res, next) {
     const row = rows[0];
     if (!row.password_hash) {
       return res.status(401).json({
-        error: 'This account uses Google Sign-In. Please sign in with Google.',
+        error: 'Password sign-in is not set up for this account. Please contact support.',
       });
     }
 
@@ -157,108 +149,6 @@ async function signin(req, res, next) {
     });
   } catch (err) {
     return next(err);
-  }
-}
-
-async function googleSignin(req, res, next) {
-  const client = await pool.connect();
-  try {
-    const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-    if (!googleClientId) {
-      return res.status(503).json({
-        error: 'Google Sign-In is not configured. Set GOOGLE_CLIENT_ID in config.env.',
-      });
-    }
-
-    const credential = String(req.body.credential || '').trim();
-    if (!credential) {
-      return res.status(400).json({ error: 'Missing Google ID token.' });
-    }
-
-    const oauthClient = new OAuth2Client(googleClientId);
-    let payload;
-    try {
-      const ticket = await oauthClient.verifyIdToken({
-        idToken: credential,
-        audience: googleClientId,
-      });
-      payload = ticket.getPayload();
-    } catch (verifyErr) {
-      console.error('[AUTH] Google token verification failed:', verifyErr.message);
-      return res.status(401).json({ error: 'Invalid Google sign-in token.' });
-    }
-
-    if (!payload || !payload.sub || !payload.email) {
-      return res.status(401).json({ error: 'Google account did not return required email details.' });
-    }
-
-    const googleId = payload.sub;
-    const email = normalizeEmail(payload.email);
-    const name = String(payload.name || email.split('@')[0]).trim();
-    const phone = req.body.phone ? normalizePhone(req.body.phone) : null;
-    const organizationName = String(req.body.organizationName || '').trim() || `${name}'s Organization`;
-
-    const existingResult = await client.query(
-      `SELECT a.id, a.org_id, a.name, a.email, a.phone, a.google_id, a.created_at,
-              o.name AS org_name, o.static_qr_token, o.cutoff_time, o.created_at AS org_created_at
-       FROM admins a
-       JOIN organizations o ON o.id = a.org_id
-       WHERE a.google_id = $1 OR LOWER(a.email) = LOWER($2)
-       LIMIT 1`,
-      [googleId, email]
-    );
-
-    let admin;
-    let org;
-
-    if (existingResult.rows.length > 0) {
-      const row = existingResult.rows[0];
-      if (!row.google_id) {
-        await client.query('UPDATE admins SET google_id = $1 WHERE id = $2', [googleId, row.id]);
-        row.google_id = googleId;
-      }
-      admin = row;
-      org = {
-        id: row.org_id,
-        name: row.org_name,
-        static_qr_token: row.static_qr_token,
-        cutoff_time: row.cutoff_time,
-        created_at: row.org_created_at,
-      };
-    } else {
-      const staticQrToken = crypto.randomBytes(16).toString('hex');
-      await client.query('BEGIN');
-      const orgResult = await client.query(
-        `INSERT INTO organizations (name, static_qr_token, cutoff_time)
-         VALUES ($1, $2, NULL)
-         RETURNING id, name, static_qr_token, cutoff_time, created_at`,
-        [organizationName, staticQrToken]
-      );
-      org = orgResult.rows[0];
-
-      const adminResult = await client.query(
-        `INSERT INTO admins (org_id, name, email, phone, google_id)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, org_id, name, email, phone, google_id, created_at`,
-        [org.id, name, email, phone && isValidPhone(phone) ? phone : null, googleId]
-      );
-      admin = adminResult.rows[0];
-      await client.query('COMMIT');
-    }
-
-    const token = signAdminToken({ adminId: admin.id, orgId: org.id });
-    setAuthCookie(res, token);
-
-    return res.json({
-      token,
-      admin: formatAdmin(admin),
-      organization: formatOrg(org),
-    });
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    return next(err);
-  } finally {
-    client.release();
   }
 }
 
@@ -288,10 +178,8 @@ function logout(req, res) {
 }
 
 module.exports = {
-  getAuthConfig,
   signup,
   signin,
-  googleSignin,
   getMe,
   logout,
 };

@@ -97,7 +97,6 @@ Open `backend/config.env` and fill in your real values:
 - **Real Email OTP** (required for member verification):
   - **SMTP / Gmail (default):** Set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASS` (use a Gmail **App Password**, not your normal password), and `SMTP_FROM`.
   - **Resend:** Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `SMTP_FROM`.
-- **Optional Google Sign-In:** Set `GOOGLE_CLIENT_ID` from Google Cloud Console. Leave blank if unused.
 
 ### Step 3: Install dependencies & start the Backend
 ```bash
@@ -161,7 +160,6 @@ Deploy backend and built React frontend together on one Render Web Service:
   - `JWT_SECRET`
   - `JWT_EXPIRES_IN=7d`
   - `APP_TIMEZONE` (optional, e.g. `Asia/Kolkata`)
-  - `GOOGLE_CLIENT_ID` (optional)
   - `EMAIL_PROVIDER` + corresponding SMTP or Resend keys
   - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (optional Web Push)
 

@@ -1,22 +1,39 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getStoredToken, setStoredToken } from '../lib/api';
+import {
+  apiRequest,
+  clearStoredAuth,
+  getStoredSession,
+  getStoredToken,
+  setStoredSession,
+  setStoredToken,
+} from '../lib/api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [admin, setAdmin] = useState(null);
-  const [organization, setOrganization] = useState(null);
+  const initialSession = getStoredSession();
+  const [admin, setAdmin] = useState(initialSession?.admin || null);
+  const [organization, setOrganization] = useState(initialSession?.organization || null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState('');
 
   const refreshSession = useCallback(async () => {
+    setSessionError('');
     try {
       const data = await apiRequest('/api/auth/me');
       setAdmin(data.admin);
       setOrganization(data.organization);
-    } catch {
-      setAdmin(null);
-      setOrganization(null);
-      setStoredToken('');
+      setStoredSession({ admin: data.admin, organization: data.organization });
+    } catch (err) {
+      // Only clear the stored token/session on explicit auth rejection (401/403).
+      // Preserve the session on transient network errors or Render cold-start timeouts.
+      if (err && (err.status === 401 || err.status === 403)) {
+        clearStoredAuth();
+        setAdmin(null);
+        setOrganization(null);
+      } else {
+        setSessionError(err?.message || 'Unable to reach server. Retrying soon.');
+      }
     } finally {
       setLoading(false);
     }
@@ -32,6 +49,8 @@ export function AuthProvider({ children }) {
     }
     setAdmin(data.admin);
     setOrganization(data.organization);
+    setStoredSession({ admin: data.admin, organization: data.organization });
+    setSessionError('');
   }, []);
 
   const logout = useCallback(async () => {
@@ -40,14 +59,24 @@ export function AuthProvider({ children }) {
     } catch {
       // ignore logout network errors
     }
-    setStoredToken('');
+    clearStoredAuth();
     setAdmin(null);
     setOrganization(null);
+    setSessionError('');
   }, []);
 
-  const updateOrganizationState = useCallback((nextOrg) => {
-    setOrganization(nextOrg);
-  }, []);
+  const updateOrganizationState = useCallback(
+    (nextOrg) => {
+      setOrganization(nextOrg);
+      setAdmin((prevAdmin) => {
+        if (prevAdmin && nextOrg) {
+          setStoredSession({ admin: prevAdmin, organization: nextOrg });
+        }
+        return prevAdmin;
+      });
+    },
+    []
+  );
 
   return (
     <AuthContext.Provider
@@ -55,6 +84,7 @@ export function AuthProvider({ children }) {
         admin,
         organization,
         loading,
+        sessionError,
         isAuthenticated: Boolean(admin),
         applyAuth,
         logout,
